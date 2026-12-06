@@ -629,11 +629,15 @@ namespace wl {
     }
 
     /**
-     * @brief Ignore physical wl-output geometry; monitor placement comes from xdg-output metadata.
-     * @details Retain the wl-output listener signature while ignoring all event arguments.
+     * @brief Store the output's transform (how the compositor turns its picture on the screen).
+     *
+     * @details Logical placement comes from xdg-output; of the physical geometry only the transform
+     * is kept: KMS captures the picture as scanned out, turned, and the transform says how.
+     *
+     * @param transform wl_output_transform of the output.
      */
-    void wl_geometry(wl_output *, std::int32_t, std::int32_t, std::int32_t, std::int32_t, std::int32_t, const char *, const char *, std::int32_t) {
-      // Logical placement comes from xdg-output, so physical geometry has nothing to update.
+    void wl_geometry(wl_output *, std::int32_t, std::int32_t, std::int32_t, std::int32_t, std::int32_t, const char *, const char *, std::int32_t transform) {
+      this->transform = transform;
     }
 
     /**
@@ -668,6 +672,7 @@ namespace wl {
     std::string description;  ///< xdg-output description used for logs and UI.
     platf::touch_port_t viewport;  ///< Logical monitor bounds used to scale absolute input.
     std::int32_t refresh_mhz {0};  ///< Refresh rate of the current mode in mHz, 0 when the compositor did not say.
+    std::int32_t transform {WL_OUTPUT_TRANSFORM_NORMAL};  ///< wl_output_transform of the output.
     wl_output_listener wl_listener;  ///< Callback table for wl-output events.
     zxdg_output_v1_listener xdg_listener;  ///< Callback table for xdg-output events.
   };

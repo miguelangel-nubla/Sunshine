@@ -388,6 +388,16 @@ namespace platf {
     };
 
     /**
+     * @brief wl_output_transform values (Wayland protocol), also without the Wayland headers.
+     */
+    enum output_transform_e : std::int32_t {
+      output_transform_normal = 0,  ///< Not turned.
+      output_transform_90 = 1,  ///< Turned 90° counter-clockwise.
+      output_transform_180 = 2,  ///< Turned 180°.
+      output_transform_270 = 3,  ///< Turned 270° counter-clockwise.
+    };
+
+    /**
      * @brief KMS monitor capture state and DRM resources.
      */
     struct monitor_t {
@@ -399,6 +409,7 @@ namespace platf {
       std::uint32_t monitor_index;  ///< Monitor index.
 
       platf::touch_port_t viewport;  ///< Viewport.
+      std::int32_t transform {kms::output_transform_normal};  ///< wl_output_transform the compositor reported.
     };
 
     /**
@@ -1275,7 +1286,10 @@ namespace platf {
               logical_width = viewport.logical_width;
               logical_height = viewport.logical_height;
 
-              switch (card.get_panel_orientation(plane->plane_id)) {
+              output_transform = monitor_pos->second.transform;
+              plane_rotation = card.get_panel_orientation(plane->plane_id);
+
+              switch (plane_rotation) {
                 case DRM_MODE_ROTATE_270:
                   BOOST_LOG(debug) << "Detected panel orientation at 90, swapping width and height.";
                   width = viewport.height;
@@ -1724,6 +1738,76 @@ namespace platf {
 
       std::chrono::nanoseconds delay;  ///< Delay before the timer task becomes eligible to run.
 
+      /**
+       * @brief Turn the stream upright when the compositor turns the screen's picture itself.
+       *
+       * A compositor that rotates a screen without the plane's hardware rotation (GNOME on amdgpu,
+       * for one) scans out a framebuffer with the picture already turned, and that is what KMS
+       * captures: a portrait desktop streamed on its side. Wayland's output transform says how it
+       * is turned; the conversion passes (egl::sws_t) turn it back, and the stream takes the
+       * picture's upright size. Absolute input needs nothing more: it is mapped onto the logical
+       * (xdg-output) size, upright already.
+       *
+       * @param supported Whether the encode device can turn the picture (the EGL conversion).
+       */
+      void apply_output_transform(bool supported) {
+        int turns;
+        switch (output_transform) {
+          case kms::output_transform_normal:
+            return;
+          case kms::output_transform_90:
+            turns = 3;
+            break;
+          case kms::output_transform_180:
+            turns = 2;
+            break;
+          case kms::output_transform_270:
+            turns = 1;
+            break;
+          default:
+            BOOST_LOG(warning) << "Output transform "sv << output_transform << " (flipped) is unsupported: the stream shows the screen as scanned out"sv;
+            return;
+        }
+
+        if ((plane_rotation & DRM_MODE_ROTATE_MASK) != DRM_MODE_ROTATE_0) {
+          // Rotated by the plane: the framebuffer holds the picture upright.
+          return;
+        }
+
+        if (!supported) {
+          BOOST_LOG(warning) << "The screen is rotated (output transform "sv << output_transform << "), but this encoder can't turn the captured picture: the stream shows it on its side"sv;
+          return;
+        }
+
+        rotation = turns;
+        if (turns % 2) {
+          std::swap(width, height);
+        }
+        BOOST_LOG(info) << "Screen rotated by the compositor (output transform "sv << output_transform << "): turning the stream upright, "sv << width << 'x' << height;
+      }
+
+      /**
+       * @brief Width of the captured region, before turning it upright.
+       *
+       * @return Width in pixels.
+       */
+      int capture_width() const {
+        return rotation % 2 ? height : width;
+      }
+
+      /**
+       * @brief Height of the captured region, before turning it upright.
+       *
+       * @return Height in pixels.
+       */
+      int capture_height() const {
+        return rotation % 2 ? width : height;
+      }
+
+      std::int32_t output_transform {kms::output_transform_normal};  ///< wl_output_transform of the captured output.
+      std::uint32_t plane_rotation {DRM_MODE_ROTATE_0};  ///< DRM rotation of the captured plane.
+      int rotation {0};  ///< Quarter turns, counter-clockwise, the conversion turns the capture by.
+
       int img_width;  ///< Img width.
       int img_height;  ///< Img height.
       int img_offset_x;  ///< Img offset x.
@@ -1774,6 +1858,9 @@ namespace platf {
         if (display_t::init(display_name, config)) {
           return -1;
         }
+
+        // Copied to system memory as captured: not turned.
+        apply_output_transform(false);
 
         gbm.reset(gbm::create_device(card.fd.el));
         if (!gbm) {
@@ -2021,7 +2108,7 @@ namespace platf {
       std::unique_ptr<avcodec_encode_device_t> make_avcodec_encode_device(pix_fmt_e pix_fmt) override {
 #ifdef SUNSHINE_BUILD_VAAPI
         if (mem_type == mem_type_e::vaapi) {
-          return va::make_avcodec_encode_device(width, height, dup(card.render_fd.el), img_offset_x, img_offset_y, true);
+          return va::make_avcodec_encode_device(capture_width(), capture_height(), dup(card.render_fd.el), img_offset_x, img_offset_y, true, rotation);
         }
 #endif
 
@@ -2033,7 +2120,7 @@ namespace platf {
 
 #ifdef SUNSHINE_BUILD_CUDA
         if (mem_type == mem_type_e::cuda) {
-          return cuda::make_avcodec_gl_encode_device(width, height, img_offset_x, img_offset_y);
+          return cuda::make_avcodec_gl_encode_device(capture_width(), capture_height(), img_offset_x, img_offset_y, rotation);
         }
 #endif
 
@@ -2049,8 +2136,8 @@ namespace platf {
       std::shared_ptr<img_t> alloc_img() override {
         auto img = std::make_shared<egl::img_descriptor_t>();
 
-        img->width = width;
-        img->height = height;
+        img->width = capture_width();
+        img->height = capture_height();
         img->serial = std::numeric_limits<decltype(img->serial)>::max();
         img->data = nullptr;
         img->pixel_pitch = 4;
@@ -2192,6 +2279,9 @@ namespace platf {
         }
 #endif
 
+        // VAAPI and CUDA convert through egl::sws_t, which can turn the picture; Vulkan can't.
+        apply_output_transform(mem_type == mem_type_e::vaapi || mem_type == mem_type_e::cuda);
+
         return 0;
       }
 
@@ -2268,6 +2358,7 @@ namespace platf {
             monitor_descriptor.viewport.offset_y = monitor->viewport.offset_y;
             monitor_descriptor.viewport.logical_width = monitor->viewport.logical_width;
             monitor_descriptor.viewport.logical_height = monitor->viewport.logical_height;
+            monitor_descriptor.transform = monitor->transform;
 
             // A sanity check, it's guesswork after all.
             if (
