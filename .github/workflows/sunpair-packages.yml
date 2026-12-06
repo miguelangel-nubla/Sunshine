@@ -69,11 +69,14 @@ jobs:
           grep -q -- '--skip-cuda' docker/debian.dockerfile
 
       - name: Validate AppStream offline
-        # appstreamcli also fetches the metainfo's screenshot URLs, and a dead one on LizardByte's site
-        # (01-sunshine-welcome-page.png, 2026-12-06) failed every build: validate the file offline.
+        # appstreamcli and appstream-util also fetch the metainfo's screenshot URLs, and a dead one on
+        # LizardByte's site (01-sunshine-welcome-page.png, 2026-12-06) failed every build: validate the
+        # file offline.
         run: |
           sed -i 's/appstreamcli validate "/appstreamcli validate --no-net "/' scripts/linux_build.sh
+          sed -i 's/appstream-util validate "/appstream-util validate --nonet "/' scripts/linux_build.sh
           grep -q -- 'appstreamcli validate --no-net' scripts/linux_build.sh
+          grep -q -- 'appstream-util validate --nonet' scripts/linux_build.sh
 
       - name: Build, test and package
         env:
