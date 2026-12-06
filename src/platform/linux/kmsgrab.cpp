@@ -4,6 +4,7 @@
  */
 // standard includes
 #include <array>
+#include <cstdlib>
 #include <errno.h>
 #include <fcntl.h>
 #include <filesystem>
@@ -1313,6 +1314,22 @@ namespace platf {
               height = crtc->height;
               offset_x = crtc->x;
               offset_y = crtc->y;
+            }
+
+            // Sunshine run outside the graphical session (a system service, as on NixOS) has no
+            // Wayland connection to ask for the output's transform: the session's own tooling can
+            // pass it, as a wl_output_transform value (GNOME's DisplayConfig uses the same numbers).
+            if (output_transform == kms::output_transform_normal) {
+              if (const char *env = std::getenv("SUNSHINE_OUTPUT_TRANSFORM"); env && *env) {
+                char *end = nullptr;
+                const long value = std::strtol(env, &end, 10);
+                if (end && *end == '\0' && value >= 0 && value <= 7) {
+                  output_transform = static_cast<std::int32_t>(value);
+                  BOOST_LOG(info) << "Output transform "sv << output_transform << " from SUNSHINE_OUTPUT_TRANSFORM"sv;
+                } else {
+                  BOOST_LOG(warning) << "SUNSHINE_OUTPUT_TRANSFORM="sv << env << " is not a wl_output_transform (0-7): ignored"sv;
+                }
+              }
             }
 
             plane_id = plane->plane_id;
