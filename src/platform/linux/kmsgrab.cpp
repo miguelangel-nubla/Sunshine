@@ -1325,6 +1325,7 @@ namespace platf {
                 const long value = std::strtol(env, &end, 10);
                 if (end && *end == '\0' && value >= 0 && value <= 7) {
                   output_transform = static_cast<std::int32_t>(value);
+                  transform_from_env = true;
                   BOOST_LOG(info) << "Output transform "sv << output_transform << " from SUNSHINE_OUTPUT_TRANSFORM"sv;
                 } else {
                   BOOST_LOG(warning) << "SUNSHINE_OUTPUT_TRANSFORM="sv << env << " is not a wl_output_transform (0-7): ignored"sv;
@@ -1799,8 +1800,31 @@ namespace platf {
         rotation = turns;
         if (turns % 2) {
           std::swap(width, height);
+          if (transform_from_env) {
+            upright_input_sizes();
+          }
         }
         BOOST_LOG(info) << "Screen rotated by the compositor (output transform "sv << output_transform << "): turning the stream upright, "sv << width << 'x' << height;
+      }
+
+      /**
+       * @brief Turn the sizes absolute input is mapped with upright, for a transform from the
+       * environment.
+       *
+       * With Wayland the desktop and logical sizes come from the compositor, upright already.
+       * Without it they are KMS's, as scanned out: a portrait screen's desktop stays landscape, and
+       * the pointer device's range with it, so the pointer stopped partway across (at
+       * 2160/3840 of the width, kitchen-tv-pc). The desktop is turned only when this screen is all
+       * of it: KMS doesn't say how a rotated screen sits among others.
+       */
+      void upright_input_sizes() {
+        std::swap(logical_width, logical_height);
+        if (offset_x == 0 && offset_y == 0 && env_width == height && env_height == width) {
+          std::swap(env_width, env_height);
+          std::swap(env_logical_width, env_logical_height);
+        } else {
+          BOOST_LOG(warning) << "Rotated screen in a desktop of several screens: absolute input may not reach all of it"sv;
+        }
       }
 
       /**
@@ -1822,6 +1846,7 @@ namespace platf {
       }
 
       std::int32_t output_transform {kms::output_transform_normal};  ///< wl_output_transform of the captured output.
+      bool transform_from_env {false};  ///< output_transform came from SUNSHINE_OUTPUT_TRANSFORM, not Wayland.
       std::uint32_t plane_rotation {DRM_MODE_ROTATE_0};  ///< DRM rotation of the captured plane.
       int rotation {0};  ///< Quarter turns, counter-clockwise, the conversion turns the capture by.
 
