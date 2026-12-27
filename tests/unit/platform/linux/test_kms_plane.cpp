@@ -44,4 +44,27 @@ TEST(KmsEmptyPlaneTimerTest, FramebufferReturningResetsTheDelay) {
   EXPECT_TRUE(timer.update(false, start + 550ms));
 }
 
+TEST(KmsCompositorPresenceTest, LooksOncePerInterval) {
+  platf::kms::compositor_presence_t presence {false, start, 2s};
+  EXPECT_FALSE(presence.due(start));
+  EXPECT_FALSE(presence.due(start + 1999ms));
+  EXPECT_TRUE(presence.due(start + 2s));
+  EXPECT_FALSE(presence.due(start + 2s + 16ms));
+  EXPECT_TRUE(presence.due(start + 4s));
+}
+
+TEST(KmsCompositorPresenceTest, CompositorThatWasMissingAndAnswersStartsCaptureOver) {
+  platf::kms::compositor_presence_t presence {false, start, 2s};
+  EXPECT_FALSE(presence.appeared(false));
+  EXPECT_TRUE(presence.appeared(true));
+  EXPECT_FALSE(presence.appeared(true));
+}
+
+TEST(KmsCompositorPresenceTest, CompositorThatEndsAndAnotherThatAnswersStartsCaptureOver) {
+  platf::kms::compositor_presence_t presence {true, start, 2s};
+  EXPECT_FALSE(presence.appeared(true));
+  EXPECT_FALSE(presence.appeared(false));
+  EXPECT_TRUE(presence.appeared(true));
+}
+
 #endif

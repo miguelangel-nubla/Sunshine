@@ -749,8 +749,20 @@ namespace wl {
    */
   int init() {
     static bool validated = validate();
+    if (!validated) {
+      validated = reachable() && validate();
+    }
 
     return !validated;
+  }
+
+  bool reachable() {
+    std::string display_name;
+    if (!lizardbyte::common::get_env("WAYLAND_DISPLAY", display_name)) {
+      return false;
+    }
+    const display_internal_t display {wl_display_connect(display_name.c_str())};
+    return (bool) display;
   }
 
 }  // namespace wl

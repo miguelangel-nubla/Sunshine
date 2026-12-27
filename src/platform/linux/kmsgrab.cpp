@@ -1289,6 +1289,9 @@ namespace platf {
 
               output_transform = monitor_pos->second.transform;
               plane_rotation = card.get_panel_orientation(plane->plane_id);
+              // A compositor that answers later (Sunshine started before it, a login during a
+              // stream) is asked how it turns the screen: capture starts over then (refresh()).
+              compositor_presence = kms::compositor_presence_t {wl::reachable(), std::chrono::steady_clock::now(), 2s};
 
               switch (plane_rotation) {
                 case DRM_MODE_ROTATE_270:
@@ -1690,6 +1693,11 @@ namespace platf {
           }
         }
 
+        if (compositor_presence.due(std::chrono::steady_clock::now()) && compositor_presence.appeared(wl::reachable())) {
+          BOOST_LOG(info) << "Reinitializing capture: a compositor to ask about the output is there now"sv;
+          return capture_e::reinit;
+        }
+
         plane_t plane {drmModeGetPlane(card.fd.el, plane_id)};
         frame_timestamp = std::chrono::steady_clock::now();
 
@@ -1847,6 +1855,8 @@ namespace platf {
 
       std::int32_t output_transform {kms::output_transform_normal};  ///< wl_output_transform of the captured output.
       bool transform_from_env {false};  ///< output_transform came from SUNSHINE_OUTPUT_TRANSFORM, not Wayland.
+      /// Looks for a compositor that wasn't there to say how it turns the output.
+      kms::compositor_presence_t compositor_presence {false, std::chrono::steady_clock::time_point {}, 2s};
       std::uint32_t plane_rotation {DRM_MODE_ROTATE_0};  ///< DRM rotation of the captured plane.
       int rotation {0};  ///< Quarter turns, counter-clockwise, the conversion turns the capture by.
 

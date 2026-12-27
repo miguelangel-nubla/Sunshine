@@ -7,6 +7,7 @@
 // standard includes
 #include <chrono>
 #include <optional>
+#include <utility>
 
 namespace platf::kms {
   /**
@@ -59,5 +60,58 @@ namespace platf::kms {
   private:
     std::chrono::steady_clock::duration delay_;  ///< How long an empty plane is tolerated.
     std::optional<std::chrono::steady_clock::time_point> empty_since_;  ///< When the plane lost its framebuffer.
+  };
+
+  /**
+   * @brief Notices a compositor that answers now and didn't before.
+   *
+   * Capture can start before the compositor does (a service started at boot), and outlive it
+   * while another one takes the screen (a login screen handing over to a session). The
+   * compositor says how it turns the screen, so capture starts over to ask the new one.
+   */
+  class compositor_presence_t {
+  public:
+    /**
+     * @brief Start from what was found when capture started.
+     *
+     * @param reachable Whether a compositor answered then.
+     * @param now The current time.
+     * @param interval Time to leave between two looks.
+     */
+    compositor_presence_t(bool reachable, std::chrono::steady_clock::time_point now, std::chrono::steady_clock::duration interval):
+        interval_ {interval},
+        next_look_ {now + interval},
+        reachable_ {reachable} {
+    }
+
+    /**
+     * @brief Whether it is time to look for the compositor again.
+     *
+     * @param now The current time.
+     * @return `true` once per interval.
+     */
+    bool due(std::chrono::steady_clock::time_point now) {
+      if (now < next_look_) {
+        return false;
+      }
+      next_look_ = now + interval_;
+      return true;
+    }
+
+    /**
+     * @brief Take in whether a compositor answers now.
+     *
+     * @param reachable Whether a compositor answers now.
+     * @return `true` when one answers that didn't at the last look: capture has to start over.
+     */
+    bool appeared(bool reachable) {
+      const bool before = std::exchange(reachable_, reachable);
+      return reachable && !before;
+    }
+
+  private:
+    std::chrono::steady_clock::duration interval_;  ///< Time between two looks.
+    std::chrono::steady_clock::time_point next_look_;  ///< Not before this.
+    bool reachable_;  ///< Whether a compositor answered at the last look.
   };
 }  // namespace platf::kms

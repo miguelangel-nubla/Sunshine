@@ -813,7 +813,18 @@ namespace wl {
    */
   std::vector<std::unique_ptr<monitor_t>> monitors(const char *display_name = nullptr);
   /**
+   * @brief Whether the compositor named by WAYLAND_DISPLAY accepts a connection right now.
+   *
+   * Logs nothing, so it can be asked repeatedly while no compositor runs.
+   *
+   * @return `true` when a connection could be opened.
+   */
+  bool reachable();
+  /**
    * @brief Initialize Wayland registry interfaces required for capture.
+   *
+   * A compositor that wasn't there is looked for again at the next call: Sunshine can be started
+   * before it (a service started at boot, a login screen that hands over to a session).
    *
    * @return 0 on success; nonzero or negative platform status on failure.
    */
@@ -844,6 +855,10 @@ namespace wl {
 
   inline std::vector<std::unique_ptr<monitor_t>> monitors(const char *display_name = nullptr) {
     return {};
+  }
+
+  inline bool reachable() {
+    return false;
   }
 
   inline int init() {
